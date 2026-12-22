@@ -30,6 +30,7 @@ import {
   VALID_EMAIL_REGEX,
   VALID_SLUG_REGEX,
 } from '../types/portfolio';
+import { upload as uploadToVercelBlob } from '@vercel/blob/client';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 export const ADMIN_EMAIL = 'jayaprakash.r024@gmail.com';
@@ -640,6 +641,20 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
+const ALLOWED_IMAGE_TYPES = new Map<string, string>([
+  ['image/jpeg', '.jpg'],
+  ['image/png', '.png'],
+  ['image/webp', '.webp'],
+  ['image/gif', '.gif'],
+]);
+
+function generateMediaId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
 export async function uploadAdminMedia(
   file: File,
   kind: 'image' | 'pdf'
@@ -648,46 +663,124 @@ export async function uploadAdminMedia(
   if (!currentUser) {
     throw new Error('Please sign in as admin before uploading files.');
   }
+  if (!isAuthorizedAdminEmail(currentUser.email) || !currentUser.emailVerified) {
+    throw new Error('Only the verified admin account can upload media.');
+  }
+
   const maxBytes = kind === 'pdf' ? 10 * 1024 * 1024 : 5 * 1024 * 1024;
+  if (file.size === 0) {
+    throw new Error('Selected file is empty.');
+  }
   if (file.size > maxBytes) {
     throw new Error(`File exceeds ${kind === 'pdf' ? '10 MB' : '5 MB'} limit.`);
   }
 
-  const idToken = await currentUser.getIdToken();
-  const dataUrl = await readFileAsDataUrl(file);
-  const res = await fetch('/api/admin/upload', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({
-      dataUrl,
-      kind,
-      fileName: file.name,
-    }),
-  });
-  const payload = (await res.json().catch(() => null)) as
-    | { ok?: boolean; url?: string; fileName?: string; error?: string }
-    | null;
-  if (!res.ok || !payload?.ok || !payload.url || !payload.fileName) {
-    throw new Error(payload?.error || 'Upload failed.');
+  let ext = '.pdf';
+  let contentType = 'application/pdf';
+  if (kind === 'pdf') {
+    const looksLikePdf =
+      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    if (!looksLikePdf) {
+      throw new Error('Please choose a valid PDF file.');
+    }
+  } else {
+    const mapped = ALLOWED_IMAGE_TYPES.get(file.type);
+    if (!mapped) {
+      throw new Error('Unsupported image format. Use JPG, PNG, WebP, or GIF.');
+    }
+    ext = mapped;
+    contentType = file.type;
   }
-  return { url: payload.url, fileName: payload.fileName };
+
+  const folder = kind === 'pdf' ? 'pdfs' : 'images';
+  const storedName = `${generateMediaId()}${ext}`;
+  const pathname = `portfolio/${folder}/${storedName}`;
+  const idToken = await currentUser.getIdToken();
+  let blobErrorMessage: string | null = null;
+
+  // 1. Primary: Vercel Blob (Free Hobby Plan, supports up to 10 MB PDFs & 5 MB images)
+  try {
+    const blob = await uploadToVercelBlob(pathname, file, {
+      access: 'public',
+      contentType,
+      handleUploadUrl: '/api/admin/upload',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+    return { url: blob.url, fileName: storedName };
+  } catch (err) {
+    blobErrorMessage = err instanceof Error ? err.message : null;
+  }
+
+  // 2. Fallback: Express local disk upload (used automatically in AI Studio / local dev)
+  try {
+    const dataUrl = await readFileAsDataUrl(file);
+    const res = await fetch('/api/admin/upload', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        dataUrl,
+        kind,
+        fileName: file.name,
+      }),
+    });
+    const resType = res.headers.get('content-type') || '';
+    if (resType.includes('application/json')) {
+      const payload = (await res.json().catch(() => null)) as
+        | { ok?: boolean; url?: string; fileName?: string; error?: string }
+        | null;
+      if (res.ok && payload?.ok && payload.url && payload.fileName) {
+        return { url: payload.url, fileName: payload.fileName };
+      }
+      if (payload?.error) {
+        throw new Error(payload.error);
+      }
+    }
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      err.message &&
+      !err.message.includes('Failed to fetch') &&
+      !err.message.includes('Unexpected token')
+    ) {
+      throw err;
+    }
+  }
+
+  throw new Error(
+    blobErrorMessage && !blobErrorMessage.includes('Unexpected token')
+      ? blobErrorMessage
+      : 'Vercel Blob is not connected yet. Open Vercel → Storage → Create Database → Blob (Free Hobby plan), connect it to this project, then redeploy.'
+  );
 }
 
 export async function listAdminUploads(): Promise<UploadedMediaItem[]> {
   const currentUser = auth.currentUser;
   if (!currentUser) return [];
-  const idToken = await currentUser.getIdToken();
-  const res = await fetch('/api/admin/uploads', {
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-    },
-  });
-  if (!res.ok) return [];
-  const payload = (await res.json().catch(() => null)) as
-    | { ok?: boolean; items?: UploadedMediaItem[] }
-    | null;
-  return payload?.ok && Array.isArray(payload.items) ? payload.items : [];
+
+  try {
+    const idToken = await currentUser.getIdToken();
+    const res = await fetch('/api/admin/uploads', {
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+    const resType = res.headers.get('content-type') || '';
+    if (res.ok && resType.includes('application/json')) {
+      const payload = (await res.json().catch(() => null)) as
+        | { ok?: boolean; items?: UploadedMediaItem[] }
+        | null;
+      if (payload?.ok && Array.isArray(payload.items)) {
+        return payload.items;
+      }
+    }
+  } catch {
+    // Endpoint unavailable or not configured yet
+  }
+
+  return [];
 }

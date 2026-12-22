@@ -146,7 +146,20 @@ export async function handleAdminUpload(
     return;
   }
 
-  const body = req.body as { dataUrl?: unknown; kind?: unknown; fileName?: unknown } | undefined;
+  const body = req.body as {
+    type?: unknown;
+    dataUrl?: unknown;
+    kind?: unknown;
+    fileName?: unknown;
+  } | undefined;
+  if (body?.type === 'blob.generate-client-token') {
+    res.status(501).json({
+      ok: false,
+      fallbackToExpress: true,
+      error: 'Vercel Blob is not configured in local dev; using local upload.',
+    });
+    return;
+  }
   const kind = body?.kind === 'pdf' ? 'pdf' : body?.kind === 'image' ? 'image' : null;
   if (!kind) {
     res.status(400).json({ ok: false, error: 'Upload kind must be "image" or "pdf".' });
