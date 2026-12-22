@@ -152,7 +152,10 @@ export async function handleAdminUpload(
     kind?: unknown;
     fileName?: unknown;
   } | undefined;
-  if (body?.type === 'blob.generate-client-token') {
+  if (
+    body?.type === 'blob.generate-presigned-url' ||
+    body?.type === 'blob.generate-client-token'
+  ) {
     res.status(501).json({
       ok: false,
       fallbackToExpress: true,

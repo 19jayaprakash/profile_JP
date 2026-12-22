@@ -1,7 +1,13 @@
 import fs from 'fs';
 import path from 'path';
 import type { IncomingMessage, ServerResponse } from 'http';
-import { handleUpload, type HandleUploadBody } from '@vercel/blob/client';
+import { issueSignedToken } from '@vercel/blob';
+import {
+  handleUpload,
+  handleUploadPresigned,
+  type HandleUploadBody,
+  type HandleUploadPresignedBody,
+} from '@vercel/blob/client';
 
 const ADMIN_EMAIL = 'jayaprakash.r024@gmail.com';
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -73,13 +79,31 @@ async function verifyAdminAuthHeader(req: IncomingMessage): Promise<void> {
   }
 }
 
+function getValidatedConstraints(pathname: string) {
+  const isImage = SAFE_IMAGE_PATH_RE.test(pathname);
+  const isPdf = SAFE_PDF_PATH_RE.test(pathname);
+  if (!isImage && !isPdf) {
+    throw new Error('Invalid upload path or file type.');
+  }
+  return {
+    allowedContentTypes: isPdf
+      ? ['application/pdf']
+      : ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
+    maximumSizeInBytes: isPdf ? MAX_PDF_BYTES : MAX_IMAGE_BYTES,
+    validUntil: Date.now() + 5 * 60 * 1000,
+  };
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
     res.status(405).json({ ok: false, error: 'Method not allowed' });
     return;
   }
 
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  const hasOidcStore = Boolean(process.env.BLOB_STORE_ID);
+  const hasReadWriteToken = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+
+  if (!hasOidcStore && !hasReadWriteToken) {
     res.status(503).json({
       ok: false,
       error:
@@ -98,25 +122,54 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
+  const eventType =
+    body && typeof body === 'object' && 'type' in body
+      ? String((body as { type?: unknown }).type || '')
+      : '';
+
   try {
+    // OIDC Presigned Upload Mode (uses BLOB_STORE_ID + BLOB_WEBHOOK_PUBLIC_KEY + VERCEL_OIDC_TOKEN)
+    if (eventType === 'blob.generate-presigned-url' || (!hasReadWriteToken && hasOidcStore)) {
+      const jsonResponse = await handleUploadPresigned({
+        body: body as HandleUploadPresignedBody,
+        request: req,
+        getSignedToken: async (pathname) => {
+          await verifyAdminAuthHeader(req);
+          const constraints = getValidatedConstraints(pathname);
+          const token = await issueSignedToken({
+            pathname,
+            operations: ['put'],
+            allowedContentTypes: constraints.allowedContentTypes,
+            maximumSizeInBytes: constraints.maximumSizeInBytes,
+            validUntil: constraints.validUntil,
+          });
+          return {
+            token,
+            urlOptions: {
+              addRandomSuffix: false,
+              cacheControlMaxAge: 31536000,
+            },
+          };
+        },
+        onUploadCompleted: async () => {
+          // URL is returned directly to the admin client and saved to Firestore on submit.
+        },
+      });
+      res.status(200).json(jsonResponse);
+      return;
+    }
+
+    // Fallback: static BLOB_READ_WRITE_TOKEN mode
     const jsonResponse = await handleUpload({
       body: body as HandleUploadBody,
       request: req,
       onBeforeGenerateToken: async (pathname) => {
         await verifyAdminAuthHeader(req);
-
-        const isImage = SAFE_IMAGE_PATH_RE.test(pathname);
-        const isPdf = SAFE_PDF_PATH_RE.test(pathname);
-        if (!isImage && !isPdf) {
-          throw new Error('Invalid upload path or file type.');
-        }
-
+        const constraints = getValidatedConstraints(pathname);
         return {
-          allowedContentTypes: isPdf
-            ? ['application/pdf']
-            : ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
-          maximumSizeInBytes: isPdf ? MAX_PDF_BYTES : MAX_IMAGE_BYTES,
-          validUntil: Date.now() + 5 * 60 * 1000,
+          allowedContentTypes: constraints.allowedContentTypes,
+          maximumSizeInBytes: constraints.maximumSizeInBytes,
+          validUntil: constraints.validUntil,
           addRandomSuffix: false,
           cacheControlMaxAge: 31536000,
         };

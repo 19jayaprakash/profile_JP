@@ -30,7 +30,7 @@ import {
   VALID_EMAIL_REGEX,
   VALID_SLUG_REGEX,
 } from '../types/portfolio';
-import { upload as uploadToVercelBlob } from '@vercel/blob/client';
+import { uploadPresigned as uploadToVercelBlob } from '@vercel/blob/client';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 export const ADMIN_EMAIL = 'jayaprakash.r024@gmail.com';
@@ -698,7 +698,7 @@ export async function uploadAdminMedia(
   const idToken = await currentUser.getIdToken();
   let blobErrorMessage: string | null = null;
 
-  // 1. Primary: Vercel Blob (Free Hobby Plan, supports up to 10 MB PDFs & 5 MB images)
+  // 1. Primary: Vercel Blob OIDC presigned upload (zero static secrets, Free Hobby Plan)
   try {
     const blob = await uploadToVercelBlob(pathname, file, {
       access: 'public',
