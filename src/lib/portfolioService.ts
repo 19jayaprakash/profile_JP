@@ -352,49 +352,80 @@ export async function seedDefaultPortfolioToCloud(): Promise<void> {
 }
 
 export async function saveProfile(data: ProfileData): Promise<void> {
-  const uid = auth.currentUser?.uid;
-  if (!uid) throw new Error('Authentication required');
+  const currentUser = auth.currentUser;
+  if (!currentUser) throw new Error('Authentication required');
+  const uid = currentUser.uid;
+
+  const payload = {
+    name: clampString(data.name, FIELD_LIMITS.PROFILE_NAME),
+    role: clampString(data.role, FIELD_LIMITS.PROFILE_ROLE),
+    location: clampString(data.location, FIELD_LIMITS.PROFILE_LOCATION),
+    email: clampString(data.email, FIELD_LIMITS.PROFILE_EMAIL),
+    phone: clampString(data.phone, FIELD_LIMITS.PROFILE_PHONE),
+    linkedinUrl: clampString(data.linkedinUrl, FIELD_LIMITS.PROFILE_URL),
+    githubUrl: clampString(data.githubUrl, FIELD_LIMITS.PROFILE_URL),
+    portfolioUrl: clampString(data.portfolioUrl || '', FIELD_LIMITS.PROFILE_URL),
+    twitterUrl: clampString(data.twitterUrl || '', FIELD_LIMITS.PROFILE_URL),
+    instagramUrl: clampString(data.instagramUrl || '', FIELD_LIMITS.PROFILE_URL),
+    summary: clampString(data.summary, FIELD_LIMITS.PROFILE_SUMMARY),
+    resumeUrl: clampString(data.resumeUrl, FIELD_LIMITS.PROFILE_RESUME_URL),
+    heroImageUrl: clampString(data.heroImageUrl || '', FIELD_LIMITS.PROFILE_IMAGE_URL),
+    bioImageUrl: clampString(data.bioImageUrl || '', FIELD_LIMITS.PROFILE_IMAGE_URL),
+    heroFirstWord: clampString(data.heroFirstWord || '', FIELD_LIMITS.PROFILE_HERO_WORD),
+    heroSecondWord: clampString(data.heroSecondWord || '', FIELD_LIMITS.PROFILE_HERO_WORD),
+    heroTagline: clampString(data.heroTagline || '', FIELD_LIMITS.PROFILE_HERO_TAGLINE),
+    heroDesc: clampString(data.heroDesc || '', FIELD_LIMITS.PROFILE_HERO_DESC),
+    statementText: clampString(data.statementText || '', FIELD_LIMITS.PROFILE_STATEMENT),
+    manifestoText: clampString(data.manifestoText || '', FIELD_LIMITS.PROFILE_MANIFESTO),
+    footerCtaTitle: clampString(data.footerCtaTitle || '', FIELD_LIMITS.PROFILE_FOOTER_TEXT),
+    footerRemoteLabel: clampString(data.footerRemoteLabel || '', FIELD_LIMITS.PROFILE_FOOTER_TEXT),
+    stackMarquee: clampList(data.stackMarquee || [], 25),
+    availability: clampString(data.availability, FIELD_LIMITS.PROFILE_AVAILABILITY),
+    skillsFrontend: clampList(data.skillsFrontend, 20),
+    skillsTools: clampList(data.skillsTools, 20),
+    skillsDesign: clampList(data.skillsDesign, 10),
+    languages: clampList(data.languages, 10),
+    educationDegree: clampString(data.educationDegree, 120),
+    educationInstitution: clampString(data.educationInstitution, 150),
+    educationPeriod: clampString(data.educationPeriod, 60),
+    educationCgpa: clampString(data.educationCgpa, 30),
+    isPublic: true,
+    updatedAt: serverTimestamp(),
+    updatedBy: uid,
+  };
+
+  if (payload.name.length < 1 || payload.role.length < 1 || payload.location.length < 1) {
+    throw new Error('Name, role, and location are required.');
+  }
+  if (payload.summary.length < 10) {
+    throw new Error('Profile summary must be at least 10 characters.');
+  }
+  if (
+    payload.skillsFrontend.length < 1 ||
+    payload.skillsTools.length < 1 ||
+    payload.skillsDesign.length < 1 ||
+    payload.languages.length < 1
+  ) {
+    throw new Error('Include at least one entry in each skill and language list.');
+  }
 
   const path = 'profile/main';
   try {
-    await setDoc(doc(db, 'profile', 'main'), {
-      name: clampString(data.name, FIELD_LIMITS.PROFILE_NAME),
-      role: clampString(data.role, FIELD_LIMITS.PROFILE_ROLE),
-      location: clampString(data.location, FIELD_LIMITS.PROFILE_LOCATION),
-      email: clampString(data.email, FIELD_LIMITS.PROFILE_EMAIL),
-      phone: clampString(data.phone, FIELD_LIMITS.PROFILE_PHONE),
-      linkedinUrl: clampString(data.linkedinUrl, FIELD_LIMITS.PROFILE_URL),
-      githubUrl: clampString(data.githubUrl, FIELD_LIMITS.PROFILE_URL),
-      portfolioUrl: clampString(data.portfolioUrl || '', FIELD_LIMITS.PROFILE_URL),
-      twitterUrl: clampString(data.twitterUrl || '', FIELD_LIMITS.PROFILE_URL),
-      instagramUrl: clampString(data.instagramUrl || '', FIELD_LIMITS.PROFILE_URL),
-      summary: clampString(data.summary, FIELD_LIMITS.PROFILE_SUMMARY),
-      resumeUrl: clampString(data.resumeUrl, FIELD_LIMITS.PROFILE_RESUME_URL),
-      heroImageUrl: clampString(data.heroImageUrl || '', FIELD_LIMITS.PROFILE_IMAGE_URL),
-      bioImageUrl: clampString(data.bioImageUrl || '', FIELD_LIMITS.PROFILE_IMAGE_URL),
-      heroFirstWord: clampString(data.heroFirstWord || '', FIELD_LIMITS.PROFILE_HERO_WORD),
-      heroSecondWord: clampString(data.heroSecondWord || '', FIELD_LIMITS.PROFILE_HERO_WORD),
-      heroTagline: clampString(data.heroTagline || '', FIELD_LIMITS.PROFILE_HERO_TAGLINE),
-      heroDesc: clampString(data.heroDesc || '', FIELD_LIMITS.PROFILE_HERO_DESC),
-      statementText: clampString(data.statementText || '', FIELD_LIMITS.PROFILE_STATEMENT),
-      manifestoText: clampString(data.manifestoText || '', FIELD_LIMITS.PROFILE_MANIFESTO),
-      footerCtaTitle: clampString(data.footerCtaTitle || '', FIELD_LIMITS.PROFILE_FOOTER_TEXT),
-      footerRemoteLabel: clampString(data.footerRemoteLabel || '', FIELD_LIMITS.PROFILE_FOOTER_TEXT),
-      stackMarquee: clampList(data.stackMarquee || [], 25),
-      availability: clampString(data.availability, FIELD_LIMITS.PROFILE_AVAILABILITY),
-      skillsFrontend: clampList(data.skillsFrontend, 20),
-      skillsTools: clampList(data.skillsTools, 20),
-      skillsDesign: clampList(data.skillsDesign, 10),
-      languages: clampList(data.languages, 10),
-      educationDegree: clampString(data.educationDegree, 120),
-      educationInstitution: clampString(data.educationInstitution, 150),
-      educationPeriod: clampString(data.educationPeriod, 60),
-      educationCgpa: clampString(data.educationCgpa, 30),
-      isPublic: true,
-      updatedAt: serverTimestamp(),
-      updatedBy: uid,
-    });
+    await setDoc(doc(db, 'profile', 'main'), payload);
   } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+      try {
+        await currentUser.getIdToken(true);
+        await setDoc(doc(db, 'profile', 'main'), {
+          ...payload,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch (retryErr) {
+        handleFirestoreError(retryErr, OperationType.WRITE, path);
+      }
+    }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
