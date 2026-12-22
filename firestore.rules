@@ -1,0 +1,339 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'jayaprakash.r024@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalBoundedString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidStringList(arr, minLen, maxLen) {
+      return arr is list &&
+        arr.size() >= minLen &&
+        arr.size() <= maxLen &&
+        (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 120));
+    }
+
+    function isOptionalValidStringList(data, field, minLen, maxLen) {
+      return !(field in data) || isValidStringList(data[field], minLen, maxLen);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidProfile(data) {
+      return data.keys().hasAll([
+          'name', 'role', 'location', 'email', 'phone', 'summary',
+          'availability', 'skillsFrontend', 'skillsTools', 'skillsDesign',
+          'languages', 'educationDegree', 'educationInstitution',
+          'educationPeriod', 'educationCgpa', 'isPublic', 'updatedAt', 'updatedBy'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'role', 'location', 'email', 'phone', 'linkedinUrl', 'githubUrl',
+          'portfolioUrl', 'twitterUrl', 'instagramUrl', 'summary', 'resumeUrl',
+          'heroImageUrl', 'bioImageUrl', 'heroFirstWord', 'heroSecondWord',
+          'heroTagline', 'heroDesc', 'statementText', 'manifestoText',
+          'footerCtaTitle', 'footerRemoteLabel', 'stackMarquee',
+          'availability', 'skillsFrontend', 'skillsTools',
+          'skillsDesign', 'languages', 'educationDegree', 'educationInstitution',
+          'educationPeriod', 'educationCgpa', 'isPublic', 'updatedAt', 'updatedBy'
+        ]) &&
+        isBoundedString(data.name, 1, 80) &&
+        isBoundedString(data.role, 1, 80) &&
+        isBoundedString(data.location, 1, 80) &&
+        isBoundedString(data.email, 3, 120) &&
+        isBoundedString(data.phone, 3, 40) &&
+        isOptionalBoundedString(data, 'linkedinUrl', 250) &&
+        isOptionalBoundedString(data, 'githubUrl', 250) &&
+        isOptionalBoundedString(data, 'portfolioUrl', 250) &&
+        isOptionalBoundedString(data, 'twitterUrl', 250) &&
+        isOptionalBoundedString(data, 'instagramUrl', 250) &&
+        isBoundedString(data.summary, 10, 1500) &&
+        isOptionalBoundedString(data, 'resumeUrl', 300) &&
+        isOptionalBoundedString(data, 'heroImageUrl', 500) &&
+        isOptionalBoundedString(data, 'bioImageUrl', 500) &&
+        isOptionalBoundedString(data, 'heroFirstWord', 40) &&
+        isOptionalBoundedString(data, 'heroSecondWord', 40) &&
+        isOptionalBoundedString(data, 'heroTagline', 160) &&
+        isOptionalBoundedString(data, 'heroDesc', 300) &&
+        isOptionalBoundedString(data, 'statementText', 600) &&
+        isOptionalBoundedString(data, 'manifestoText', 400) &&
+        isOptionalBoundedString(data, 'footerCtaTitle', 80) &&
+        isOptionalBoundedString(data, 'footerRemoteLabel', 80) &&
+        isOptionalValidStringList(data, 'stackMarquee', 0, 25) &&
+        isBoundedString(data.availability, 1, 80) &&
+        isValidStringList(data.skillsFrontend, 1, 20) &&
+        isValidStringList(data.skillsTools, 1, 20) &&
+        isValidStringList(data.skillsDesign, 1, 10) &&
+        isValidStringList(data.languages, 1, 10) &&
+        isBoundedString(data.educationDegree, 1, 120) &&
+        isBoundedString(data.educationInstitution, 1, 150) &&
+        isBoundedString(data.educationPeriod, 1, 60) &&
+        isBoundedString(data.educationCgpa, 1, 30) &&
+        data.isPublic is bool &&
+        data.updatedAt is timestamp &&
+        data.updatedBy == request.auth.uid;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'title', 'subtitle', 'summary', 'highlights', 'techStack',
+          'category', 'featured', 'published', 'sortOrder', 'authorId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'subtitle', 'summary', 'highlights', 'techStack',
+          'category', 'impactMetric', 'imageUrl', 'liveUrl', 'repoUrl',
+          'featured', 'published', 'sortOrder', 'authorId', 'createdAt', 'updatedAt'
+        ]) &&
+        isBoundedString(data.title, 1, 120) &&
+        isBoundedString(data.subtitle, 1, 140) &&
+        isBoundedString(data.summary, 10, 1200) &&
+        isValidStringList(data.highlights, 0, 10) &&
+        isValidStringList(data.techStack, 1, 15) &&
+        data.category in ['Full Stack', 'AI & Automation', 'Frontend', 'Architecture'] &&
+        isOptionalBoundedString(data, 'impactMetric', 80) &&
+        isOptionalBoundedString(data, 'imageUrl', 500) &&
+        isOptionalBoundedString(data, 'liveUrl', 300) &&
+        isOptionalBoundedString(data, 'repoUrl', 300) &&
+        data.featured is bool &&
+        data.published is bool &&
+        data.sortOrder is number &&
+        data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExperience(data) {
+      return data.keys().hasAll([
+          'role', 'company', 'period', 'highlights', 'techStack',
+          'published', 'sortOrder', 'authorId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'role', 'company', 'location', 'period', 'summary',
+          'highlights', 'techStack', 'published', 'sortOrder', 'authorId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isBoundedString(data.role, 1, 120) &&
+        isBoundedString(data.company, 1, 120) &&
+        isOptionalBoundedString(data, 'location', 80) &&
+        isBoundedString(data.period, 1, 60) &&
+        isOptionalBoundedString(data, 'summary', 800) &&
+        isValidStringList(data.highlights, 1, 12) &&
+        isValidStringList(data.techStack, 0, 15) &&
+        data.published is bool &&
+        data.sortOrder is number &&
+        data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBlogPost(data) {
+      return data.keys().hasAll([
+          'title', 'slug', 'excerpt', 'content', 'category', 'readTime',
+          'tags', 'published', 'publishedDate', 'authorId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'slug', 'excerpt', 'content', 'category', 'readTime',
+          'coverImage', 'tags', 'published', 'publishedDate', 'authorId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isBoundedString(data.title, 1, 160) &&
+        isBoundedString(data.slug, 1, 120) &&
+        data.slug.matches('^[a-z0-9-]+$') &&
+        isBoundedString(data.excerpt, 10, 400) &&
+        isBoundedString(data.content, 20, 20000) &&
+        isBoundedString(data.category, 1, 60) &&
+        isBoundedString(data.readTime, 1, 30) &&
+        isOptionalBoundedString(data, 'coverImage', 500) &&
+        isValidStringList(data.tags, 0, 8) &&
+        data.published is bool &&
+        isBoundedString(data.publishedDate, 1, 30) &&
+        data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidContactMessage(data) {
+      return data.keys().hasAll([
+          'senderName', 'senderEmail', 'subject', 'message',
+          'status', 'emailNotified', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'senderName', 'senderEmail', 'subject', 'message',
+          'status', 'emailNotified', 'createdAt'
+        ]) &&
+        isBoundedString(data.senderName, 2, 100) &&
+        isBoundedString(data.senderEmail, 5, 150) &&
+        data.senderEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
+        isBoundedString(data.subject, 2, 160) &&
+        isBoundedString(data.message, 10, 3000) &&
+        data.status in ['unread', 'replied', 'archived'] &&
+        data.emailNotified is bool &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Portfolio Profile: public read when isPublic == true, admin write
+    match /profile/{profileId} {
+      allow get: if isValidId(profileId) && (
+        isAdmin() ||
+        (resource == null && profileId == 'main') ||
+        (resource != null && existing().isPublic == true)
+      );
+      allow list: if isAdmin() || existing().isPublic == true;
+      allow create: if isAdmin() &&
+        isValidId(profileId) &&
+        isValidProfile(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(profileId) &&
+        isValidProfile(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'role', 'location', 'email', 'phone', 'linkedinUrl', 'githubUrl',
+          'portfolioUrl', 'twitterUrl', 'instagramUrl', 'summary', 'resumeUrl',
+          'heroImageUrl', 'bioImageUrl', 'heroFirstWord', 'heroSecondWord',
+          'heroTagline', 'heroDesc', 'statementText', 'manifestoText',
+          'footerCtaTitle', 'footerRemoteLabel', 'stackMarquee',
+          'availability', 'skillsFrontend', 'skillsTools',
+          'skillsDesign', 'languages', 'educationDegree', 'educationInstitution',
+          'educationPeriod', 'educationCgpa', 'isPublic', 'updatedAt', 'updatedBy'
+        ]);
+      allow delete: if false;
+    }
+
+    // Projects: published projects are public; drafts & writes require Admin
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && (isAdmin() || (resource != null && existing().published == true));
+      allow list: if isAdmin() || existing().published == true;
+      allow create: if isAdmin() &&
+        isValidId(projectId) &&
+        isValidProject(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(projectId) &&
+        isValidProject(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subtitle', 'summary', 'highlights', 'techStack',
+          'category', 'impactMetric', 'imageUrl', 'liveUrl', 'repoUrl',
+          'featured', 'published', 'sortOrder', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(projectId);
+    }
+
+    // Experiences: published entries are public; drafts & writes require Admin
+    match /experiences/{experienceId} {
+      allow get: if isValidId(experienceId) && (isAdmin() || (resource != null && existing().published == true));
+      allow list: if isAdmin() || existing().published == true;
+      allow create: if isAdmin() &&
+        isValidId(experienceId) &&
+        isValidExperience(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(experienceId) &&
+        isValidExperience(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'role', 'company', 'location', 'period', 'summary',
+          'highlights', 'techStack', 'published', 'sortOrder', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(experienceId);
+    }
+
+    // Blog Posts: published posts are public; drafts & writes require Admin
+    match /posts/{postId} {
+      allow get: if isValidId(postId) && (isAdmin() || (resource != null && existing().published == true));
+      allow list: if isAdmin() || existing().published == true;
+      allow create: if isAdmin() &&
+        isValidId(postId) &&
+        isValidBlogPost(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(postId) &&
+        isValidBlogPost(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'slug', 'excerpt', 'content', 'category', 'readTime',
+          'coverImage', 'tags', 'published', 'publishedDate', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(postId);
+    }
+
+    // Contact Messages: write-once by visitors (status='unread'), PII strictly isolated to Admin
+    match /contactMessages/{messageId} {
+      allow get: if isAdmin() && isValidId(messageId);
+      allow list: if isAdmin();
+      allow create: if isValidId(messageId) &&
+        isValidContactMessage(incoming()) &&
+        incoming().status == 'unread' &&
+        incoming().emailNotified == false &&
+        incoming().createdAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(messageId) &&
+        isValidContactMessage(incoming()) &&
+        incoming().senderName == existing().senderName &&
+        incoming().senderEmail == existing().senderEmail &&
+        incoming().subject == existing().subject &&
+        incoming().message == existing().message &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'emailNotified']);
+      allow delete: if isAdmin() && isValidId(messageId);
+    }
+
+    // Admins allowlist: read own doc only, never client-writable
+    match /admins/{adminId} {
+      allow get: if isVerifiedUser() && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+  }
+}
