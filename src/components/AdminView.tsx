@@ -625,9 +625,9 @@ export function AdminView({
         {statusBanner && (
           <div
             role="status"
-            className={`rounded-xl border px-4 py-3 text-xs font-mono uppercase tracking-wider ${
+            className={`rounded-xl border px-4 py-3 text-xs font-mono break-words ${
               statusBanner.type === 'ok'
-                ? 'border-neutral-900/20 dark:border-white/20 bg-neutral-100 dark:bg-zinc-900 text-neutral-950 dark:text-neutral-100'
+                ? 'uppercase tracking-wider border-neutral-900/20 dark:border-white/20 bg-neutral-100 dark:bg-zinc-900 text-neutral-950 dark:text-neutral-100'
                 : 'border-rose-300 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-200'
             }`}
           >

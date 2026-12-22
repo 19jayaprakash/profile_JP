@@ -31,7 +31,13 @@ import {
   VALID_SLUG_REGEX,
 } from '../types/portfolio';
 import { uploadPresigned as uploadToVercelBlob } from '@vercel/blob/client';
-import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import {
+  auth,
+  db,
+  FirestoreTokenDiagnostics,
+  handleFirestoreError,
+  OperationType,
+} from './firebase';
 
 export const ADMIN_EMAIL = 'jayaprakash.r024@gmail.com';
 
@@ -244,109 +250,168 @@ export async function fetchPortfolioSnapshot(includeDrafts: boolean): Promise<Po
   };
 }
 
+function isPermissionDeniedError(err: unknown): boolean {
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return (
+    code === 'permission-denied' ||
+    msg.includes('permission-denied') ||
+    msg.includes('Missing or insufficient permissions')
+  );
+}
+
+async function inspectAndRefreshAdminToken(
+  forceRefresh: boolean
+): Promise<FirestoreTokenDiagnostics | undefined> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) return undefined;
+  try {
+    const result = await currentUser.getIdTokenResult(forceRefresh);
+    if (forceRefresh) {
+      // Allow Firestore's async auth token listener to pick up the refreshed JWT
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    }
+    const claims = result.claims;
+    return {
+      tokenEmail: typeof claims.email === 'string' ? claims.email : null,
+      tokenEmailVerified:
+        typeof claims.email_verified === 'boolean' ? claims.email_verified : null,
+      signInProvider: result.signInProvider ?? null,
+      authTime: result.authTime ?? null,
+      issuedAtTime: result.issuedAtTime ?? null,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 export async function seedDefaultPortfolioToCloud(): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Authentication required');
 
-  const batch = writeBatch(db);
+  const commitSeed = async () => {
+    const batch = writeBatch(db);
 
-  batch.set(doc(db, 'profile', 'main'), {
-    name: clampString(DEFAULT_PROFILE.name, FIELD_LIMITS.PROFILE_NAME),
-    role: clampString(DEFAULT_PROFILE.role, FIELD_LIMITS.PROFILE_ROLE),
-    location: clampString(DEFAULT_PROFILE.location, FIELD_LIMITS.PROFILE_LOCATION),
-    email: clampString(DEFAULT_PROFILE.email, FIELD_LIMITS.PROFILE_EMAIL),
-    phone: clampString(DEFAULT_PROFILE.phone, FIELD_LIMITS.PROFILE_PHONE),
-    linkedinUrl: clampString(DEFAULT_PROFILE.linkedinUrl, FIELD_LIMITS.PROFILE_URL),
-    githubUrl: clampString(DEFAULT_PROFILE.githubUrl, FIELD_LIMITS.PROFILE_URL),
-    portfolioUrl: clampString(DEFAULT_PROFILE.portfolioUrl, FIELD_LIMITS.PROFILE_URL),
-    twitterUrl: clampString(DEFAULT_PROFILE.twitterUrl, FIELD_LIMITS.PROFILE_URL),
-    instagramUrl: clampString(DEFAULT_PROFILE.instagramUrl, FIELD_LIMITS.PROFILE_URL),
-    summary: clampString(DEFAULT_PROFILE.summary, FIELD_LIMITS.PROFILE_SUMMARY),
-    resumeUrl: clampString(DEFAULT_PROFILE.resumeUrl, FIELD_LIMITS.PROFILE_RESUME_URL),
-    heroImageUrl: clampString(DEFAULT_PROFILE.heroImageUrl, FIELD_LIMITS.PROFILE_IMAGE_URL),
-    bioImageUrl: clampString(DEFAULT_PROFILE.bioImageUrl, FIELD_LIMITS.PROFILE_IMAGE_URL),
-    heroFirstWord: clampString(DEFAULT_PROFILE.heroFirstWord, FIELD_LIMITS.PROFILE_HERO_WORD),
-    heroSecondWord: clampString(DEFAULT_PROFILE.heroSecondWord, FIELD_LIMITS.PROFILE_HERO_WORD),
-    heroTagline: clampString(DEFAULT_PROFILE.heroTagline, FIELD_LIMITS.PROFILE_HERO_TAGLINE),
-    heroDesc: clampString(DEFAULT_PROFILE.heroDesc, FIELD_LIMITS.PROFILE_HERO_DESC),
-    statementText: clampString(DEFAULT_PROFILE.statementText, FIELD_LIMITS.PROFILE_STATEMENT),
-    manifestoText: clampString(DEFAULT_PROFILE.manifestoText, FIELD_LIMITS.PROFILE_MANIFESTO),
-    footerCtaTitle: clampString(DEFAULT_PROFILE.footerCtaTitle, FIELD_LIMITS.PROFILE_FOOTER_TEXT),
-    footerRemoteLabel: clampString(DEFAULT_PROFILE.footerRemoteLabel, FIELD_LIMITS.PROFILE_FOOTER_TEXT),
-    stackMarquee: clampList(DEFAULT_PROFILE.stackMarquee, 25),
-    availability: clampString(DEFAULT_PROFILE.availability, FIELD_LIMITS.PROFILE_AVAILABILITY),
-    skillsFrontend: clampList(DEFAULT_PROFILE.skillsFrontend, 20),
-    skillsTools: clampList(DEFAULT_PROFILE.skillsTools, 20),
-    skillsDesign: clampList(DEFAULT_PROFILE.skillsDesign, 10),
-    languages: clampList(DEFAULT_PROFILE.languages, 10),
-    educationDegree: clampString(DEFAULT_PROFILE.educationDegree, 120),
-    educationInstitution: clampString(DEFAULT_PROFILE.educationInstitution, 150),
-    educationPeriod: clampString(DEFAULT_PROFILE.educationPeriod, 60),
-    educationCgpa: clampString(DEFAULT_PROFILE.educationCgpa, 30),
-    isPublic: true,
-    updatedAt: serverTimestamp(),
-    updatedBy: uid,
-  });
-
-  for (const project of DEFAULT_PROJECTS) {
-    batch.set(doc(db, 'projects', sanitizeDocId(project.id)), {
-      title: clampString(project.title, FIELD_LIMITS.PROJECT_TITLE),
-      subtitle: clampString(project.subtitle, FIELD_LIMITS.PROJECT_SUBTITLE),
-      summary: clampString(project.summary, FIELD_LIMITS.PROJECT_SUMMARY),
-      highlights: clampList(project.highlights, 10),
-      techStack: clampList(project.techStack, 15),
-      category: project.category,
-      impactMetric: clampString(project.impactMetric, FIELD_LIMITS.PROJECT_IMPACT),
-      imageUrl: clampString(project.imageUrl, FIELD_LIMITS.PROJECT_IMAGE),
-      liveUrl: clampString(project.liveUrl, FIELD_LIMITS.PROJECT_URL),
-      repoUrl: clampString(project.repoUrl, FIELD_LIMITS.PROJECT_URL),
-      featured: project.featured,
-      published: project.published,
-      sortOrder: project.sortOrder,
-      authorId: uid,
-      createdAt: serverTimestamp(),
+    batch.set(doc(db, 'profile', 'main'), {
+      name: clampString(DEFAULT_PROFILE.name, FIELD_LIMITS.PROFILE_NAME),
+      role: clampString(DEFAULT_PROFILE.role, FIELD_LIMITS.PROFILE_ROLE),
+      location: clampString(DEFAULT_PROFILE.location, FIELD_LIMITS.PROFILE_LOCATION),
+      email: clampString(DEFAULT_PROFILE.email, FIELD_LIMITS.PROFILE_EMAIL),
+      phone: clampString(DEFAULT_PROFILE.phone, FIELD_LIMITS.PROFILE_PHONE),
+      linkedinUrl: clampString(DEFAULT_PROFILE.linkedinUrl, FIELD_LIMITS.PROFILE_URL),
+      githubUrl: clampString(DEFAULT_PROFILE.githubUrl, FIELD_LIMITS.PROFILE_URL),
+      portfolioUrl: clampString(DEFAULT_PROFILE.portfolioUrl, FIELD_LIMITS.PROFILE_URL),
+      twitterUrl: clampString(DEFAULT_PROFILE.twitterUrl, FIELD_LIMITS.PROFILE_URL),
+      instagramUrl: clampString(DEFAULT_PROFILE.instagramUrl, FIELD_LIMITS.PROFILE_URL),
+      summary: clampString(DEFAULT_PROFILE.summary, FIELD_LIMITS.PROFILE_SUMMARY),
+      resumeUrl: clampString(DEFAULT_PROFILE.resumeUrl, FIELD_LIMITS.PROFILE_RESUME_URL),
+      heroImageUrl: clampString(DEFAULT_PROFILE.heroImageUrl, FIELD_LIMITS.PROFILE_IMAGE_URL),
+      bioImageUrl: clampString(DEFAULT_PROFILE.bioImageUrl, FIELD_LIMITS.PROFILE_IMAGE_URL),
+      heroFirstWord: clampString(DEFAULT_PROFILE.heroFirstWord, FIELD_LIMITS.PROFILE_HERO_WORD),
+      heroSecondWord: clampString(DEFAULT_PROFILE.heroSecondWord, FIELD_LIMITS.PROFILE_HERO_WORD),
+      heroTagline: clampString(DEFAULT_PROFILE.heroTagline, FIELD_LIMITS.PROFILE_HERO_TAGLINE),
+      heroDesc: clampString(DEFAULT_PROFILE.heroDesc, FIELD_LIMITS.PROFILE_HERO_DESC),
+      statementText: clampString(DEFAULT_PROFILE.statementText, FIELD_LIMITS.PROFILE_STATEMENT),
+      manifestoText: clampString(DEFAULT_PROFILE.manifestoText, FIELD_LIMITS.PROFILE_MANIFESTO),
+      footerCtaTitle: clampString(DEFAULT_PROFILE.footerCtaTitle, FIELD_LIMITS.PROFILE_FOOTER_TEXT),
+      footerRemoteLabel: clampString(DEFAULT_PROFILE.footerRemoteLabel, FIELD_LIMITS.PROFILE_FOOTER_TEXT),
+      stackMarquee: clampList(DEFAULT_PROFILE.stackMarquee, 25),
+      availability: clampString(DEFAULT_PROFILE.availability, FIELD_LIMITS.PROFILE_AVAILABILITY),
+      skillsFrontend: clampList(DEFAULT_PROFILE.skillsFrontend, 20),
+      skillsTools: clampList(DEFAULT_PROFILE.skillsTools, 20),
+      skillsDesign: clampList(DEFAULT_PROFILE.skillsDesign, 10),
+      languages: clampList(DEFAULT_PROFILE.languages, 10),
+      educationDegree: clampString(DEFAULT_PROFILE.educationDegree, 120),
+      educationInstitution: clampString(DEFAULT_PROFILE.educationInstitution, 150),
+      educationPeriod: clampString(DEFAULT_PROFILE.educationPeriod, 60),
+      educationCgpa: clampString(DEFAULT_PROFILE.educationCgpa, 30),
+      isPublic: true,
       updatedAt: serverTimestamp(),
+      updatedBy: uid,
     });
-  }
 
-  for (const exp of DEFAULT_EXPERIENCES) {
-    batch.set(doc(db, 'experiences', sanitizeDocId(exp.id)), {
-      role: clampString(exp.role, FIELD_LIMITS.EXPERIENCE_ROLE),
-      company: clampString(exp.company, FIELD_LIMITS.EXPERIENCE_COMPANY),
-      location: clampString(exp.location, 80),
-      period: clampString(exp.period, FIELD_LIMITS.EXPERIENCE_PERIOD),
-      summary: clampString(exp.summary, FIELD_LIMITS.EXPERIENCE_SUMMARY),
-      highlights: clampList(exp.highlights, 12, 120),
-      techStack: clampList(exp.techStack, 15),
-      published: exp.published,
-      sortOrder: exp.sortOrder,
-      authorId: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
+    for (const project of DEFAULT_PROJECTS) {
+      batch.set(doc(db, 'projects', sanitizeDocId(project.id)), {
+        title: clampString(project.title, FIELD_LIMITS.PROJECT_TITLE),
+        subtitle: clampString(project.subtitle, FIELD_LIMITS.PROJECT_SUBTITLE),
+        summary: clampString(project.summary, FIELD_LIMITS.PROJECT_SUMMARY),
+        highlights: clampList(project.highlights, 10),
+        techStack: clampList(project.techStack, 15),
+        category: project.category,
+        impactMetric: clampString(project.impactMetric, FIELD_LIMITS.PROJECT_IMPACT),
+        imageUrl: clampString(project.imageUrl, FIELD_LIMITS.PROJECT_IMAGE),
+        liveUrl: clampString(project.liveUrl, FIELD_LIMITS.PROJECT_URL),
+        repoUrl: clampString(project.repoUrl, FIELD_LIMITS.PROJECT_URL),
+        featured: project.featured,
+        published: project.published,
+        sortOrder: project.sortOrder,
+        authorId: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
 
-  for (const post of DEFAULT_BLOG_POSTS) {
-    batch.set(doc(db, 'posts', sanitizeDocId(post.id)), {
-      title: clampString(post.title, FIELD_LIMITS.BLOG_TITLE),
-      slug: VALID_SLUG_REGEX.test(post.slug) ? post.slug : slugify(post.title),
-      excerpt: clampString(post.excerpt, FIELD_LIMITS.BLOG_EXCERPT),
-      content: clampString(post.content, FIELD_LIMITS.BLOG_CONTENT),
-      category: clampString(post.category, FIELD_LIMITS.BLOG_CATEGORY),
-      readTime: clampString(post.readTime, FIELD_LIMITS.BLOG_READ_TIME),
-      coverImage: clampString(post.coverImage, FIELD_LIMITS.PROJECT_IMAGE),
-      tags: clampList(post.tags, 8),
-      published: post.published,
-      publishedDate: clampString(post.publishedDate, FIELD_LIMITS.BLOG_DATE),
-      authorId: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
+    for (const exp of DEFAULT_EXPERIENCES) {
+      batch.set(doc(db, 'experiences', sanitizeDocId(exp.id)), {
+        role: clampString(exp.role, FIELD_LIMITS.EXPERIENCE_ROLE),
+        company: clampString(exp.company, FIELD_LIMITS.EXPERIENCE_COMPANY),
+        location: clampString(exp.location, 80),
+        period: clampString(exp.period, FIELD_LIMITS.EXPERIENCE_PERIOD),
+        summary: clampString(exp.summary, FIELD_LIMITS.EXPERIENCE_SUMMARY),
+        highlights: clampList(exp.highlights, 12, 120),
+        techStack: clampList(exp.techStack, 15),
+        published: exp.published,
+        sortOrder: exp.sortOrder,
+        authorId: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    for (const post of DEFAULT_BLOG_POSTS) {
+      batch.set(doc(db, 'posts', sanitizeDocId(post.id)), {
+        title: clampString(post.title, FIELD_LIMITS.BLOG_TITLE),
+        slug: VALID_SLUG_REGEX.test(post.slug) ? post.slug : slugify(post.title),
+        excerpt: clampString(post.excerpt, FIELD_LIMITS.BLOG_EXCERPT),
+        content: clampString(post.content, FIELD_LIMITS.BLOG_CONTENT),
+        category: clampString(post.category, FIELD_LIMITS.BLOG_CATEGORY),
+        readTime: clampString(post.readTime, FIELD_LIMITS.BLOG_READ_TIME),
+        coverImage: clampString(post.coverImage, FIELD_LIMITS.PROJECT_IMAGE),
+        tags: clampList(post.tags, 8),
+        published: post.published,
+        publishedDate: clampString(post.publishedDate, FIELD_LIMITS.BLOG_DATE),
+        authorId: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+  };
 
   try {
-    await batch.commit();
+    await commitSeed();
   } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      const tokenDiagnostics = await inspectAndRefreshAdminToken(true);
+      if (tokenDiagnostics && tokenDiagnostics.tokenEmailVerified !== true) {
+        throw new Error(
+          'Your auth token does not yet carry email_verified: true. Sign out, sign back in, and try again.'
+        );
+      }
+      try {
+        await commitSeed();
+        return;
+      } catch (retryErr) {
+        handleFirestoreError(retryErr, OperationType.WRITE, 'batch-seed', {
+          tokenDiagnostics,
+          diagnosticNote: 'Retry after forced ID token refresh still failed.',
+        });
+      }
+    }
     handleFirestoreError(err, OperationType.WRITE, 'batch-seed');
   }
 }
@@ -397,8 +462,22 @@ export async function saveProfile(data: ProfileData): Promise<void> {
   if (payload.name.length < 1 || payload.role.length < 1 || payload.location.length < 1) {
     throw new Error('Name, role, and location are required.');
   }
+  if (payload.email.length < 3 || payload.phone.length < 3) {
+    throw new Error('Public email and phone must be at least 3 characters.');
+  }
+  if (payload.availability.length < 1) {
+    throw new Error('Availability banner is required.');
+  }
   if (payload.summary.length < 10) {
     throw new Error('Profile summary must be at least 10 characters.');
+  }
+  if (
+    payload.educationDegree.length < 1 ||
+    payload.educationInstitution.length < 1 ||
+    payload.educationPeriod.length < 1 ||
+    payload.educationCgpa.length < 1
+  ) {
+    throw new Error('All education fields (degree, institution, period, CGPA) are required.');
   }
   if (
     payload.skillsFrontend.length < 1 ||
@@ -413,17 +492,24 @@ export async function saveProfile(data: ProfileData): Promise<void> {
   try {
     await setDoc(doc(db, 'profile', 'main'), payload);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : '';
-    if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+    if (isPermissionDeniedError(err)) {
+      const tokenDiagnostics = await inspectAndRefreshAdminToken(true);
+      if (tokenDiagnostics && tokenDiagnostics.tokenEmailVerified !== true) {
+        throw new Error(
+          'Your auth token does not yet carry email_verified: true. Sign out, sign back in, and try again.'
+        );
+      }
       try {
-        await currentUser.getIdToken(true);
         await setDoc(doc(db, 'profile', 'main'), {
           ...payload,
           updatedAt: serverTimestamp(),
         });
         return;
       } catch (retryErr) {
-        handleFirestoreError(retryErr, OperationType.WRITE, path);
+        handleFirestoreError(retryErr, OperationType.WRITE, path, {
+          tokenDiagnostics,
+          diagnosticNote: 'Retry after forced ID token refresh still failed (client validation passed).',
+        });
       }
     }
     handleFirestoreError(err, OperationType.WRITE, path);
