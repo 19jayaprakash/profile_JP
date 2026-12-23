@@ -506,9 +506,39 @@ export async function saveProfile(data: ProfileData): Promise<void> {
         });
         return;
       } catch (retryErr) {
+        const adminReadOk = await getDoc(doc(db, 'contactMessages', 'admin-probe'))
+          .then(() => true)
+          .catch((probeErr: unknown) =>
+            probeErr instanceof Error ? probeErr.message : String(probeErr)
+          );
+        const profileDocExists = await getDoc(doc(db, 'profile', 'main'))
+          .then((s) => s.exists())
+          .catch((probeErr: unknown) =>
+            probeErr instanceof Error ? probeErr.message : String(probeErr)
+          );
+        const payloadMeta = {
+          keyCount: Object.keys(payload).length,
+          emailLen: payload.email.length,
+          phoneLen: payload.phone.length,
+          summaryLen: payload.summary.length,
+          resumeUrlLen: payload.resumeUrl.length,
+          heroImageUrlLen: payload.heroImageUrl.length,
+          bioImageUrlLen: payload.bioImageUrl.length,
+          stackMarqueeLen: payload.stackMarquee.length,
+          skillsFrontendLen: payload.skillsFrontend.length,
+          skillsToolsLen: payload.skillsTools.length,
+          skillsDesignLen: payload.skillsDesign.length,
+          languagesLen: payload.languages.length,
+          updatedByMatchesUid: payload.updatedBy === uid,
+          isPublicType: typeof payload.isPublic,
+        };
         handleFirestoreError(retryErr, OperationType.WRITE, path, {
           tokenDiagnostics,
-          diagnosticNote: 'Retry after forced ID token refresh still failed (client validation passed).',
+          diagnosticNote: JSON.stringify({
+            adminReadOk,
+            profileDocExists,
+            payloadMeta,
+          }),
         });
       }
     }
