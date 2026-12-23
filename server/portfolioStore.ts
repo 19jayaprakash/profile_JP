@@ -27,7 +27,7 @@ export type StorageMode = 'mongodb' | 'vercel-blob' | 'local-file';
 export const ADMIN_EMAIL = 'jayaprakash.r024@gmail.com';
 
 const BLOB_STATE_PATH = 'cms/portfolio-state.json';
-const LOCAL_DB_DIR = path.resolve(process.cwd(), 'data');
+const LOCAL_DB_DIR = path.resolve(process.cwd(), '.local-db');
 const LOCAL_DB_FILE = path.resolve(LOCAL_DB_DIR, 'portfolio-db.json');
 const DANGEROUS_SCHEME_RE = /^(javascript|data|vbscript):/i;
 
