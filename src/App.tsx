@@ -146,7 +146,9 @@ function PortfolioShell() {
 
   useEffect(() => {
     if (!authReady) return;
-    loadPortfolio();
+    loadPortfolio().catch(() => {
+      setPortfolioLoaded(true);
+    });
   }, [authReady, loadPortfolio]);
 
   const toggleTheme = () => {

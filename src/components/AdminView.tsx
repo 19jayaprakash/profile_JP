@@ -205,8 +205,10 @@ export function AdminView({
     }
 
     setAuthSubmitting(true);
+    setStatusBanner(null);
     try {
-      await signInWithEmailAndPassword(auth, cleanEmail, loginPassword);
+      const cred = await signInWithEmailAndPassword(auth, cleanEmail, loginPassword);
+      await cred.user.getIdToken(true);
       setLoginPassword('');
     } catch (err) {
       setAuthError(mapAuthError(err));
@@ -253,6 +255,7 @@ export function AdminView({
     if (!user) return;
     setAuthError(null);
     setAuthNotice(null);
+    setStatusBanner(null);
     setAuthSubmitting(true);
     try {
       await user.reload();
@@ -269,7 +272,25 @@ export function AdminView({
   const handleLogout = async () => {
     setAuthError(null);
     setAuthNotice(null);
-    await signOut(auth);
+    setStatusBanner(null);
+    setBusy(false);
+    try {
+      await signOut(auth);
+    } catch (err) {
+      setAuthError(mapAuthError(err));
+      return;
+    }
+    setLoginPassword('');
+    setMessages([]);
+    setUploadedLibrary([]);
+    setEditingProject(null);
+    setIsNewProject(false);
+    setEditingExp(null);
+    setIsNewExp(false);
+    setEditingPost(null);
+    setIsNewPost(false);
+    setProfileDraft(profile);
+    setTab('projects');
   };
 
   const handleSeedCloud = async () => {
