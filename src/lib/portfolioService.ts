@@ -8,6 +8,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -288,11 +289,61 @@ async function inspectAndRefreshAdminToken(
   }
 }
 
+function validateUrlLength(url: string, maxLen: number, label: string): string {
+  const trimmed = url.trim();
+  if (trimmed.length > maxLen) {
+    throw new Error(`${label} must be ${maxLen} characters or fewer (currently ${trimmed.length}).`);
+  }
+  return trimmed;
+}
+
+const VALID_PROJECT_CATEGORIES = new Set<string>([
+  'Full Stack',
+  'AI & Automation',
+  'Frontend',
+  'Architecture',
+]);
+
+async function runAdminWriteWithRetry<T>(
+  path: string,
+  operationType: OperationType,
+  writeWithServerTime: () => Promise<T>,
+  writeWithClientTime: () => Promise<T>
+): Promise<T> {
+  try {
+    return await writeWithServerTime();
+  } catch (err) {
+    if (!isPermissionDeniedError(err)) {
+      handleFirestoreError(err, operationType, path);
+    }
+
+    const tokenDiagnostics = await inspectAndRefreshAdminToken(true);
+    if (tokenDiagnostics && tokenDiagnostics.tokenEmailVerified !== true) {
+      throw new Error(
+        'Your auth token does not yet carry email_verified: true. Sign out, sign back in, and try again.'
+      );
+    }
+
+    try {
+      return await writeWithServerTime();
+    } catch (retryErr) {
+      if (!isPermissionDeniedError(retryErr)) {
+        handleFirestoreError(retryErr, operationType, path, { tokenDiagnostics });
+      }
+      try {
+        return await writeWithClientTime();
+      } catch (tsErr) {
+        handleFirestoreError(tsErr, operationType, path, { tokenDiagnostics });
+      }
+    }
+  }
+}
+
 export async function seedDefaultPortfolioToCloud(): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Authentication required');
 
-  const commitSeed = async () => {
+  const commitSeed = async (tsValue: () => ReturnType<typeof serverTimestamp> | Timestamp) => {
     const batch = writeBatch(db);
 
     batch.set(doc(db, 'profile', 'main'), {
@@ -329,7 +380,7 @@ export async function seedDefaultPortfolioToCloud(): Promise<void> {
       educationPeriod: clampString(DEFAULT_PROFILE.educationPeriod, 60),
       educationCgpa: clampString(DEFAULT_PROFILE.educationCgpa, 30),
       isPublic: true,
-      updatedAt: serverTimestamp(),
+      updatedAt: tsValue(),
       updatedBy: uid,
     });
 
@@ -349,8 +400,8 @@ export async function seedDefaultPortfolioToCloud(): Promise<void> {
         published: project.published,
         sortOrder: project.sortOrder,
         authorId: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        createdAt: tsValue(),
+        updatedAt: tsValue(),
       });
     }
 
@@ -366,8 +417,8 @@ export async function seedDefaultPortfolioToCloud(): Promise<void> {
         published: exp.published,
         sortOrder: exp.sortOrder,
         authorId: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        createdAt: tsValue(),
+        updatedAt: tsValue(),
       });
     }
 
@@ -384,36 +435,20 @@ export async function seedDefaultPortfolioToCloud(): Promise<void> {
         published: post.published,
         publishedDate: clampString(post.publishedDate, FIELD_LIMITS.BLOG_DATE),
         authorId: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        createdAt: tsValue(),
+        updatedAt: tsValue(),
       });
     }
 
     await batch.commit();
   };
 
-  try {
-    await commitSeed();
-  } catch (err) {
-    if (isPermissionDeniedError(err)) {
-      const tokenDiagnostics = await inspectAndRefreshAdminToken(true);
-      if (tokenDiagnostics && tokenDiagnostics.tokenEmailVerified !== true) {
-        throw new Error(
-          'Your auth token does not yet carry email_verified: true. Sign out, sign back in, and try again.'
-        );
-      }
-      try {
-        await commitSeed();
-        return;
-      } catch (retryErr) {
-        handleFirestoreError(retryErr, OperationType.WRITE, 'batch-seed', {
-          tokenDiagnostics,
-          diagnosticNote: 'Retry after forced ID token refresh still failed.',
-        });
-      }
-    }
-    handleFirestoreError(err, OperationType.WRITE, 'batch-seed');
-  }
+  await runAdminWriteWithRetry(
+    'batch-seed',
+    OperationType.WRITE,
+    () => commitSeed(() => serverTimestamp()),
+    () => commitSeed(() => Timestamp.now())
+  );
 }
 
 export async function saveProfile(data: ProfileData): Promise<void> {
@@ -427,15 +462,15 @@ export async function saveProfile(data: ProfileData): Promise<void> {
     location: clampString(data.location, FIELD_LIMITS.PROFILE_LOCATION),
     email: clampString(data.email, FIELD_LIMITS.PROFILE_EMAIL),
     phone: clampString(data.phone, FIELD_LIMITS.PROFILE_PHONE),
-    linkedinUrl: clampString(data.linkedinUrl, FIELD_LIMITS.PROFILE_URL),
-    githubUrl: clampString(data.githubUrl, FIELD_LIMITS.PROFILE_URL),
-    portfolioUrl: clampString(data.portfolioUrl || '', FIELD_LIMITS.PROFILE_URL),
-    twitterUrl: clampString(data.twitterUrl || '', FIELD_LIMITS.PROFILE_URL),
-    instagramUrl: clampString(data.instagramUrl || '', FIELD_LIMITS.PROFILE_URL),
+    linkedinUrl: validateUrlLength(data.linkedinUrl, FIELD_LIMITS.PROFILE_URL, 'LinkedIn URL'),
+    githubUrl: validateUrlLength(data.githubUrl, FIELD_LIMITS.PROFILE_URL, 'GitHub URL'),
+    portfolioUrl: validateUrlLength(data.portfolioUrl || '', FIELD_LIMITS.PROFILE_URL, 'Portfolio URL'),
+    twitterUrl: validateUrlLength(data.twitterUrl || '', FIELD_LIMITS.PROFILE_URL, 'X / Twitter URL'),
+    instagramUrl: validateUrlLength(data.instagramUrl || '', FIELD_LIMITS.PROFILE_URL, 'Instagram URL'),
     summary: clampString(data.summary, FIELD_LIMITS.PROFILE_SUMMARY),
-    resumeUrl: clampString(data.resumeUrl, FIELD_LIMITS.PROFILE_RESUME_URL),
-    heroImageUrl: clampString(data.heroImageUrl || '', FIELD_LIMITS.PROFILE_IMAGE_URL),
-    bioImageUrl: clampString(data.bioImageUrl || '', FIELD_LIMITS.PROFILE_IMAGE_URL),
+    resumeUrl: validateUrlLength(data.resumeUrl, FIELD_LIMITS.PROFILE_RESUME_URL, 'Resume PDF URL'),
+    heroImageUrl: validateUrlLength(data.heroImageUrl || '', FIELD_LIMITS.PROFILE_IMAGE_URL, 'Hero image URL'),
+    bioImageUrl: validateUrlLength(data.bioImageUrl || '', FIELD_LIMITS.PROFILE_IMAGE_URL, 'Bio image URL'),
     heroFirstWord: clampString(data.heroFirstWord || '', FIELD_LIMITS.PROFILE_HERO_WORD),
     heroSecondWord: clampString(data.heroSecondWord || '', FIELD_LIMITS.PROFILE_HERO_WORD),
     heroTagline: clampString(data.heroTagline || '', FIELD_LIMITS.PROFILE_HERO_TAGLINE),
@@ -455,7 +490,6 @@ export async function saveProfile(data: ProfileData): Promise<void> {
     educationPeriod: clampString(data.educationPeriod, 60),
     educationCgpa: clampString(data.educationCgpa, 30),
     isPublic: true,
-    updatedAt: serverTimestamp(),
     updatedBy: uid,
   };
 
@@ -488,62 +522,13 @@ export async function saveProfile(data: ProfileData): Promise<void> {
     throw new Error('Include at least one entry in each skill and language list.');
   }
 
-  const path = 'profile/main';
-  try {
-    await setDoc(doc(db, 'profile', 'main'), payload);
-  } catch (err) {
-    if (isPermissionDeniedError(err)) {
-      const tokenDiagnostics = await inspectAndRefreshAdminToken(true);
-      if (tokenDiagnostics && tokenDiagnostics.tokenEmailVerified !== true) {
-        throw new Error(
-          'Your auth token does not yet carry email_verified: true. Sign out, sign back in, and try again.'
-        );
-      }
-      try {
-        await setDoc(doc(db, 'profile', 'main'), {
-          ...payload,
-          updatedAt: serverTimestamp(),
-        });
-        return;
-      } catch (retryErr) {
-        const adminReadOk = await getDoc(doc(db, 'contactMessages', 'admin-probe'))
-          .then(() => true)
-          .catch((probeErr: unknown) =>
-            probeErr instanceof Error ? probeErr.message : String(probeErr)
-          );
-        const profileDocExists = await getDoc(doc(db, 'profile', 'main'))
-          .then((s) => s.exists())
-          .catch((probeErr: unknown) =>
-            probeErr instanceof Error ? probeErr.message : String(probeErr)
-          );
-        const payloadMeta = {
-          keyCount: Object.keys(payload).length,
-          emailLen: payload.email.length,
-          phoneLen: payload.phone.length,
-          summaryLen: payload.summary.length,
-          resumeUrlLen: payload.resumeUrl.length,
-          heroImageUrlLen: payload.heroImageUrl.length,
-          bioImageUrlLen: payload.bioImageUrl.length,
-          stackMarqueeLen: payload.stackMarquee.length,
-          skillsFrontendLen: payload.skillsFrontend.length,
-          skillsToolsLen: payload.skillsTools.length,
-          skillsDesignLen: payload.skillsDesign.length,
-          languagesLen: payload.languages.length,
-          updatedByMatchesUid: payload.updatedBy === uid,
-          isPublicType: typeof payload.isPublic,
-        };
-        handleFirestoreError(retryErr, OperationType.WRITE, path, {
-          tokenDiagnostics,
-          diagnosticNote: JSON.stringify({
-            adminReadOk,
-            profileDocExists,
-            payloadMeta,
-          }),
-        });
-      }
-    }
-    handleFirestoreError(err, OperationType.WRITE, path);
-  }
+  const ref = doc(db, 'profile', 'main');
+  await runAdminWriteWithRetry(
+    'profile/main',
+    OperationType.WRITE,
+    () => setDoc(ref, { ...payload, updatedAt: serverTimestamp() }),
+    () => setDoc(ref, { ...payload, updatedAt: Timestamp.now() })
+  );
 }
 
 export async function saveProject(project: ProjectItem, isNew: boolean): Promise<string> {
@@ -562,30 +547,51 @@ export async function saveProject(project: ProjectItem, isNew: boolean): Promise
     techStack: clampList(project.techStack.length ? project.techStack : ['TypeScript'], 15),
     category: project.category,
     impactMetric: clampString(project.impactMetric, FIELD_LIMITS.PROJECT_IMPACT),
-    imageUrl: clampString(project.imageUrl, FIELD_LIMITS.PROJECT_IMAGE),
-    liveUrl: clampString(project.liveUrl, FIELD_LIMITS.PROJECT_URL),
-    repoUrl: clampString(project.repoUrl, FIELD_LIMITS.PROJECT_URL),
+    imageUrl: validateUrlLength(project.imageUrl, FIELD_LIMITS.PROJECT_IMAGE, 'Project image URL'),
+    liveUrl: validateUrlLength(project.liveUrl, FIELD_LIMITS.PROJECT_URL, 'Live URL'),
+    repoUrl: validateUrlLength(project.repoUrl, FIELD_LIMITS.PROJECT_URL, 'Repository URL'),
     featured: Boolean(project.featured),
     published: Boolean(project.published),
     sortOrder: Number.isFinite(project.sortOrder) ? project.sortOrder : 1,
-    updatedAt: serverTimestamp(),
   };
 
-  try {
+  if (payloadBase.title.length < 1 || payloadBase.subtitle.length < 1) {
+    throw new Error('Project title and subtitle are required.');
+  }
+  if (payloadBase.summary.length < 10) {
+    throw new Error('Project summary must be at least 10 characters.');
+  }
+  if (!VALID_PROJECT_CATEGORIES.has(payloadBase.category)) {
+    throw new Error('Please choose a valid project category.');
+  }
+  if (payloadBase.techStack.length < 1) {
+    throw new Error('Include at least one technology in the tech stack.');
+  }
+
+  const writeDoc = async (tsValue: () => ReturnType<typeof serverTimestamp> | Timestamp) => {
     const existing = !isNew ? await getDoc(ref) : null;
     if (!existing || !existing.exists()) {
       await setDoc(ref, {
         ...payloadBase,
         authorId: uid,
-        createdAt: serverTimestamp(),
+        createdAt: tsValue(),
+        updatedAt: tsValue(),
       });
     } else {
-      await updateDoc(ref, payloadBase);
+      await updateDoc(ref, {
+        ...payloadBase,
+        updatedAt: tsValue(),
+      });
     }
     return docId;
-  } catch (err) {
-    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
-  }
+  };
+
+  return runAdminWriteWithRetry(
+    path,
+    isNew ? OperationType.CREATE : OperationType.UPDATE,
+    () => writeDoc(() => serverTimestamp()),
+    () => writeDoc(() => Timestamp.now())
+  );
 }
 
 export async function deleteProject(id: string): Promise<void> {
@@ -615,24 +621,39 @@ export async function saveExperience(exp: ExperienceItem, isNew: boolean): Promi
     techStack: clampList(exp.techStack, 15),
     published: Boolean(exp.published),
     sortOrder: Number.isFinite(exp.sortOrder) ? exp.sortOrder : 1,
-    updatedAt: serverTimestamp(),
   };
 
-  try {
+  if (payloadBase.role.length < 1 || payloadBase.company.length < 1 || payloadBase.period.length < 1) {
+    throw new Error('Role, company, and period are required.');
+  }
+  if (payloadBase.highlights.length < 1) {
+    throw new Error('Include at least one experience highlight.');
+  }
+
+  const writeDoc = async (tsValue: () => ReturnType<typeof serverTimestamp> | Timestamp) => {
     const existing = !isNew ? await getDoc(ref) : null;
     if (!existing || !existing.exists()) {
       await setDoc(ref, {
         ...payloadBase,
         authorId: uid,
-        createdAt: serverTimestamp(),
+        createdAt: tsValue(),
+        updatedAt: tsValue(),
       });
     } else {
-      await updateDoc(ref, payloadBase);
+      await updateDoc(ref, {
+        ...payloadBase,
+        updatedAt: tsValue(),
+      });
     }
     return docId;
-  } catch (err) {
-    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
-  }
+  };
+
+  return runAdminWriteWithRetry(
+    path,
+    isNew ? OperationType.CREATE : OperationType.UPDATE,
+    () => writeDoc(() => serverTimestamp()),
+    () => writeDoc(() => Timestamp.now())
+  );
 }
 
 export async function deleteExperience(id: string): Promise<void> {
@@ -655,33 +676,54 @@ export async function saveBlogPost(post: BlogPostItem, isNew: boolean): Promise<
 
   const payloadBase = {
     title: clampString(post.title, FIELD_LIMITS.BLOG_TITLE),
-    slug: validSlug,
+    slug: validSlug.slice(0, FIELD_LIMITS.BLOG_SLUG),
     excerpt: clampString(post.excerpt, FIELD_LIMITS.BLOG_EXCERPT),
     content: clampString(post.content, FIELD_LIMITS.BLOG_CONTENT),
     category: clampString(post.category || 'Engineering', FIELD_LIMITS.BLOG_CATEGORY),
     readTime: clampString(post.readTime || '5 min read', FIELD_LIMITS.BLOG_READ_TIME),
-    coverImage: clampString(post.coverImage, FIELD_LIMITS.PROJECT_IMAGE),
+    coverImage: validateUrlLength(post.coverImage, FIELD_LIMITS.PROJECT_IMAGE, 'Article cover image URL'),
     tags: clampList(post.tags, 8),
     published: Boolean(post.published),
     publishedDate: clampString(post.publishedDate || 'Dec 2026', FIELD_LIMITS.BLOG_DATE),
-    updatedAt: serverTimestamp(),
   };
 
-  try {
+  if (payloadBase.title.length < 1 || payloadBase.slug.length < 1) {
+    throw new Error('Article title and slug are required.');
+  }
+  if (!VALID_SLUG_REGEX.test(payloadBase.slug)) {
+    throw new Error('Article slug may only contain lowercase letters, numbers, and hyphens.');
+  }
+  if (payloadBase.excerpt.length < 10) {
+    throw new Error('Article excerpt must be at least 10 characters.');
+  }
+  if (payloadBase.content.length < 20) {
+    throw new Error('Article content must be at least 20 characters.');
+  }
+
+  const writeDoc = async (tsValue: () => ReturnType<typeof serverTimestamp> | Timestamp) => {
     const existing = !isNew ? await getDoc(ref) : null;
     if (!existing || !existing.exists()) {
       await setDoc(ref, {
         ...payloadBase,
         authorId: uid,
-        createdAt: serverTimestamp(),
+        createdAt: tsValue(),
+        updatedAt: tsValue(),
       });
     } else {
-      await updateDoc(ref, payloadBase);
+      await updateDoc(ref, {
+        ...payloadBase,
+        updatedAt: tsValue(),
+      });
     }
     return docId;
-  } catch (err) {
-    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
-  }
+  };
+
+  return runAdminWriteWithRetry(
+    path,
+    isNew ? OperationType.CREATE : OperationType.UPDATE,
+    () => writeDoc(() => serverTimestamp()),
+    () => writeDoc(() => Timestamp.now())
+  );
 }
 
 export async function deleteBlogPost(id: string): Promise<void> {
@@ -802,6 +844,47 @@ function generateMediaId(): string {
   return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`;
 }
 
+async function requestPresignStatus(
+  pathname: string,
+  idToken: string
+): Promise<{ status: number; fallbackToExpress: boolean; error: string | null }> {
+  try {
+    const res = await fetch('/api/admin/upload', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        type: 'blob.generate-presigned-url',
+        payload: { pathname, multipart: false },
+      }),
+    });
+    const resType = res.headers.get('content-type') || '';
+    if (resType.includes('application/json')) {
+      const payload = (await res.json().catch(() => null)) as
+        | { fallbackToExpress?: boolean; error?: string }
+        | null;
+      return {
+        status: res.status,
+        fallbackToExpress: res.status === 501 && payload?.fallbackToExpress === true,
+        error: typeof payload?.error === 'string' && payload.error ? payload.error : null,
+      };
+    }
+    return {
+      status: res.status,
+      fallbackToExpress: false,
+      error: res.ok ? null : `Upload endpoint returned HTTP ${res.status}.`,
+    };
+  } catch (err) {
+    return {
+      status: 0,
+      fallbackToExpress: false,
+      error: err instanceof Error ? err.message : 'Network error reaching upload endpoint.',
+    };
+  }
+}
+
 export async function uploadAdminMedia(
   file: File,
   kind: 'image' | 'pdf'
@@ -842,26 +925,44 @@ export async function uploadAdminMedia(
   const folder = kind === 'pdf' ? 'pdfs' : 'images';
   const storedName = `${generateMediaId()}${ext}`;
   const pathname = `portfolio/${folder}/${storedName}`;
-  const idToken = await currentUser.getIdToken();
+  let idToken = await currentUser.getIdToken();
   let blobErrorMessage: string | null = null;
 
-  // 1. Primary: Vercel Blob OIDC presigned upload (zero static secrets, Free Hobby Plan)
-  try {
-    const blob = await uploadToVercelBlob(pathname, file, {
+  const attemptBlobUpload = async (token: string) =>
+    uploadToVercelBlob(pathname, file, {
       access: 'public',
       contentType,
       handleUploadUrl: '/api/admin/upload',
       headers: {
-        Authorization: `Bearer ${idToken}`,
+        Authorization: `Bearer ${token}`,
       },
     });
+
+  // 1. Primary: Vercel Blob OIDC presigned upload (zero static secrets, Free Hobby Plan)
+  try {
+    const blob = await attemptBlobUpload(idToken);
     return { url: blob.url, fileName: storedName };
   } catch (err) {
     blobErrorMessage = err instanceof Error ? err.message : null;
   }
 
-  // 2. Fallback: Express local disk upload (used automatically in AI Studio / local dev)
-  try {
+  // @vercel/blob/client throws a generic error on non-2xx responses; check the exact status/body.
+  let statusCheck = await requestPresignStatus(pathname, idToken);
+
+  // If the token expired, force-refresh once and retry Vercel Blob upload
+  if (statusCheck.status === 401) {
+    idToken = await currentUser.getIdToken(true);
+    try {
+      const blob = await attemptBlobUpload(idToken);
+      return { url: blob.url, fileName: storedName };
+    } catch (retryErr) {
+      blobErrorMessage = retryErr instanceof Error ? retryErr.message : blobErrorMessage;
+      statusCheck = await requestPresignStatus(pathname, idToken);
+    }
+  }
+
+  // 2. Fallback: Express local disk upload ONLY when the local dev server explicitly signals 501 fallback
+  if (statusCheck.fallbackToExpress) {
     const dataUrl = await readFileAsDataUrl(file);
     const res = await fetch('/api/admin/upload', {
       method: 'POST',
@@ -887,21 +988,17 @@ export async function uploadAdminMedia(
         throw new Error(payload.error);
       }
     }
-  } catch (err) {
-    if (
-      err instanceof Error &&
-      err.message &&
-      !err.message.includes('Failed to fetch') &&
-      !err.message.includes('Unexpected token')
-    ) {
-      throw err;
-    }
+    throw new Error(`Local upload failed (HTTP ${res.status}).`);
+  }
+
+  if (statusCheck.error) {
+    throw new Error(statusCheck.error);
   }
 
   throw new Error(
     blobErrorMessage && !blobErrorMessage.includes('Unexpected token')
       ? blobErrorMessage
-      : 'Vercel Blob is not connected yet. Open Vercel → Storage → Create Database → Blob (Free Hobby plan), connect it to this project, then redeploy.'
+      : 'Vercel Blob upload failed. Check Vercel → Storage → Blob connection and try again.'
   );
 }
 
@@ -909,13 +1006,20 @@ export async function listAdminUploads(): Promise<UploadedMediaItem[]> {
   const currentUser = auth.currentUser;
   if (!currentUser) return [];
 
-  try {
-    const idToken = await currentUser.getIdToken();
-    const res = await fetch('/api/admin/uploads', {
+  const fetchList = async (forceRefresh: boolean) => {
+    const idToken = await currentUser.getIdToken(forceRefresh);
+    return fetch('/api/admin/uploads', {
       headers: {
         Authorization: `Bearer ${idToken}`,
       },
     });
+  };
+
+  try {
+    let res = await fetchList(false);
+    if (res.status === 401) {
+      res = await fetchList(true);
+    }
     const resType = res.headers.get('content-type') || '';
     if (res.ok && resType.includes('application/json')) {
       const payload = (await res.json().catch(() => null)) as

@@ -43,19 +43,27 @@ function getFirebaseApiKey(): string | null {
   }
 }
 
+class HttpUploadError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function verifyAdminAuthHeader(req: IncomingMessage): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    throw new Error('Missing Authorization bearer token.');
+    throw new HttpUploadError(401, 'Missing Authorization bearer token.');
   }
   const idToken = authHeader.slice('Bearer '.length).trim();
   if (!idToken || idToken.length > 4096) {
-    throw new Error('Invalid authentication token.');
+    throw new HttpUploadError(401, 'Invalid authentication token.');
   }
 
   const apiKey = getFirebaseApiKey();
   if (!apiKey) {
-    throw new Error('Firebase configuration unavailable.');
+    throw new HttpUploadError(500, 'Firebase configuration unavailable.');
   }
 
   const lookupRes = await fetch(
@@ -67,7 +75,7 @@ async function verifyAdminAuthHeader(req: IncomingMessage): Promise<void> {
     }
   );
   if (!lookupRes.ok) {
-    throw new Error('Authentication token rejected or expired.');
+    throw new HttpUploadError(401, 'Authentication token rejected or expired.');
   }
 
   const data = (await lookupRes.json()) as {
@@ -75,7 +83,7 @@ async function verifyAdminAuthHeader(req: IncomingMessage): Promise<void> {
   };
   const user = data.users?.[0];
   if (!user?.email || user.email.toLowerCase() !== ADMIN_EMAIL || user.emailVerified !== true) {
-    throw new Error('Only the verified admin account can upload media.');
+    throw new HttpUploadError(403, 'Only the verified admin account can upload media.');
   }
 }
 
@@ -83,7 +91,7 @@ function getValidatedConstraints(pathname: string) {
   const isImage = SAFE_IMAGE_PATH_RE.test(pathname);
   const isPdf = SAFE_PDF_PATH_RE.test(pathname);
   if (!isImage && !isPdf) {
-    throw new Error('Invalid upload path or file type.');
+    throw new HttpUploadError(400, 'Invalid upload path or file type.');
   }
   return {
     allowedContentTypes: isPdf
@@ -181,7 +189,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     res.status(200).json(jsonResponse);
   } catch (err) {
+    const status = err instanceof HttpUploadError ? err.status : 400;
     const message = err instanceof Error ? err.message : 'Upload authorization failed.';
-    res.status(400).json({ ok: false, error: message });
+    res.status(status).json({ ok: false, error: message });
   }
 }

@@ -36,6 +36,7 @@ export function MediaUploadField({
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
 
   const accept =
     kind === 'pdf'
@@ -44,12 +45,27 @@ export function MediaUploadField({
 
   const matchingUploads = (uploadedLibrary || []).filter((item) => item.kind === kind);
 
+  const handleUrlChange = (nextUrl: string) => {
+    setPreviewFailed(false);
+    if (nextUrl.trim().length > maxLength) {
+      setError(`URL exceeds ${maxLength} characters (currently ${nextUrl.trim().length}).`);
+    } else {
+      setError(null);
+    }
+    onChange(nextUrl);
+  };
+
   const handleFileChange = async (file: File | undefined) => {
     if (!file) return;
     setError(null);
+    setPreviewFailed(false);
     setUploading(true);
     try {
       const result = await uploadAdminMedia(file, kind);
+      if (result.url.length > maxLength) {
+        setError(`Uploaded URL exceeds the ${maxLength}-character limit.`);
+        return;
+      }
       onChange(result.url);
       onUploaded?.({ fileName: result.fileName, url: result.url, kind });
     } catch (err) {
@@ -99,7 +115,7 @@ export function MediaUploadField({
           {value && (
             <button
               type="button"
-              onClick={() => onChange('')}
+              onClick={() => handleUrlChange('')}
               aria-label={`Clear ${label}`}
               className="p-1.5 rounded-full border border-neutral-200 dark:border-zinc-700 text-neutral-500 hover:text-neutral-950 dark:hover:text-white cursor-pointer transition-colors"
             >
@@ -112,9 +128,8 @@ export function MediaUploadField({
       {/* URL Input */}
       <input
         type="text"
-        maxLength={maxLength}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => handleUrlChange(e.target.value)}
         placeholder={
           placeholder ||
           (kind === 'pdf'
@@ -125,7 +140,7 @@ export function MediaUploadField({
       />
 
       {error && (
-        <p role="alert" className="text-xs font-mono text-rose-600 dark:text-rose-400">
+        <p role="alert" className="text-xs font-mono text-rose-600 dark:text-rose-400 break-words">
           {error}
         </p>
       )}
@@ -133,13 +148,20 @@ export function MediaUploadField({
       {/* Live Preview */}
       {value && kind === 'image' && (
         <div className="flex items-center gap-4 pt-1">
-          <div className="w-28 h-16 rounded-lg overflow-hidden border border-neutral-200 dark:border-zinc-800 bg-neutral-100 dark:bg-zinc-900 shrink-0">
-            <img
-              src={value}
-              alt={label}
-              className="w-full h-full object-cover"
-            />
-          </div>
+          {previewFailed ? (
+            <div className="px-3 py-2 rounded-lg border border-neutral-200 dark:border-zinc-800 bg-neutral-50 dark:bg-zinc-900 font-mono text-[11px] text-neutral-500 dark:text-zinc-400">
+              Preview unavailable — check URL
+            </div>
+          ) : (
+            <div className="w-28 h-16 rounded-lg overflow-hidden border border-neutral-200 dark:border-zinc-800 bg-neutral-100 dark:bg-zinc-900 shrink-0">
+              <img
+                src={value}
+                alt={label}
+                onError={() => setPreviewFailed(true)}
+                className="w-full h-full object-cover"
+              />
+            </div>
+          )}
           <a
             href={value}
             target="_blank"
