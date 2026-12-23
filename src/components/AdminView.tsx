@@ -339,7 +339,7 @@ export function AdminView({
     try {
       await seedDefaultPortfolioToCloud();
       await onRefreshData();
-      showSuccess('Default resume & blog entries synced to Firestore.');
+      showSuccess('Default resume, project & blog entries saved to Cloud CMS.');
     } catch (err) {
       showError(err);
     } finally {
@@ -778,7 +778,7 @@ export function AdminView({
                     await saveProject(editingProject, isNewProject);
                     await onRefreshData();
                     setEditingProject(null);
-                    showSuccess('Project saved to Firestore.');
+                    showSuccess('Project saved.');
                   } catch (err) {
                     showError(err);
                   } finally {
@@ -1528,7 +1528,7 @@ export function AdminView({
               try {
                 await saveProfile(profileDraft);
                 await onRefreshData();
-                showSuccess('Site content, images & resume PDF saved to Firestore.');
+                showSuccess('Site content, images & resume PDF saved.');
               } catch (err) {
                 showError(err);
               } finally {

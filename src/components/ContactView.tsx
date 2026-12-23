@@ -92,36 +92,42 @@ export function ContactView({ profile }: ContactViewProps) {
 
     setSubmitting(true);
     try {
-      await createContactMessageRecord({
-        senderName: cleanName,
-        senderEmail: cleanEmail,
-        subject: cleanSubject,
-        message: cleanMessage,
-      });
-
       let emailed = false;
       let deliveryMode = 'stored_only';
       let detail = t.contact.savedOnlyDetail;
+      let storedInServerDb = false;
 
-      try {
-        const res = await fetch('/api/contact', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+      const res = await fetch('/api/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          senderName: cleanName,
+          senderEmail: cleanEmail,
+          subject: cleanSubject,
+          message: cleanMessage,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || t.contact.submitError);
+      }
+
+      emailed = Boolean(data.emailed);
+      deliveryMode = String(data.deliveryMode || 'stored_only');
+      storedInServerDb = Boolean(data.storedInServerDb);
+      detail = emailed ? t.contact.emailedDetail : t.contact.fallbackDetail;
+
+      if (!storedInServerDb) {
+        try {
+          await createContactMessageRecord({
             senderName: cleanName,
             senderEmail: cleanEmail,
             subject: cleanSubject,
             message: cleanMessage,
-          }),
-        });
-        const data = await res.json();
-        if (res.ok && data) {
-          emailed = Boolean(data.emailed);
-          deliveryMode = String(data.deliveryMode || 'stored_only');
-          detail = emailed ? t.contact.emailedDetail : t.contact.fallbackDetail;
+          });
+        } catch {
+          // Email notification already handled cleanly
         }
-      } catch {
-        // Firestore record already succeeded
       }
 
       setResultInfo({ emailed, deliveryMode, detail });

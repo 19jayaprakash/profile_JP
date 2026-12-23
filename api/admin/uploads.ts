@@ -83,8 +83,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const result = await list({ prefix: 'portfolio/', limit: 24 });
+    const result = await list({ prefix: 'portfolio/', limit: 50 });
     const items = result.blobs
+      .filter((blob) => /^portfolio\/(images|pdfs)\/[^/]+\.(jpg|png|webp|gif|pdf)$/i.test(blob.pathname))
       .map((blob) => {
         const fileName = blob.pathname.split('/').pop() || blob.pathname;
         return {

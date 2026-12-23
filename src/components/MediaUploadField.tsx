@@ -27,7 +27,7 @@ export function MediaUploadField({
   value,
   kind,
   onChange,
-  maxLength = 500,
+  maxLength = 1000,
   placeholder,
   presets,
   uploadedLibrary,

@@ -9,6 +9,8 @@ import {
   handleAdminUpload,
   handleListAdminUploads,
 } from './server/mediaUpload.ts';
+import { saveContactInquiry } from './server/portfolioStore.ts';
+import { handlePortfolioRequest } from './api/portfolio.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -55,6 +57,11 @@ async function startServer() {
     void handleAdminUpload(req, res, __dirname);
   });
 
+  // Scoped 1MB JSON limit for portfolio CMS API (supports rich blog articles & seed payloads)
+  app.all('/api/portfolio', express.json({ limit: '1mb' }), (req, res) => {
+    void handlePortfolioRequest(req, res);
+  });
+
   app.use(express.json({ limit: '32kb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -81,18 +88,41 @@ async function startServer() {
       return;
     }
 
+    let emailed = false;
+    let deliveryMode: 'smtp' | 'resend' | 'stored_only' = 'stored_only';
+    let notificationError: string | undefined;
+
     try {
       const result = await dispatchContactNotification(validation.data);
-      res.status(200).json(result);
+      emailed = Boolean(result.emailed);
+      deliveryMode = result.deliveryMode;
+      notificationError = result.error;
     } catch (err) {
       console.error('Contact notification dispatch failed:', err);
-      res.status(200).json({
-        ok: true,
-        emailed: false,
-        deliveryMode: 'stored_only',
-        error: 'Notification service unavailable; inquiry saved to Admin Inbox.',
-      });
+      notificationError = 'Notification service unavailable; inquiry saved to Admin Inbox.';
     }
+
+    let storedInServerDb = false;
+    let id: string | undefined;
+    try {
+      const saved = await saveContactInquiry({
+        ...validation.data,
+        emailNotified: emailed,
+      });
+      storedInServerDb = saved.storedInServerDb;
+      id = saved.id;
+    } catch (err) {
+      console.error('Contact DB save failed:', err);
+    }
+
+    res.status(200).json({
+      ok: true,
+      emailed,
+      deliveryMode,
+      storedInServerDb,
+      ...(id ? { id } : {}),
+      ...(notificationError ? { error: notificationError } : {}),
+    });
   });
 
   if (!isProduction) {
