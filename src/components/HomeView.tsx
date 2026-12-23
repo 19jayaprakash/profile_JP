@@ -411,9 +411,9 @@ export function HomeView({
             src={heroImage}
             alt={`${profile.name} software engineering environment`}
             titleFallback={profile.name}
-            className="w-full h-full object-cover opacity-50 scale-[1.02]"
+            className="w-full h-full object-cover object-center opacity-90 scale-[1.01]"
           />
-          <div className="absolute inset-0 bg-gradient-to-br from-[#071110]/90 via-[#0B1716]/65 to-[#060909]/92" />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-black/15 to-black/50" />
         </div>
 
         <div className="relative z-10 max-w-7xl mx-auto w-full pt-2">
@@ -421,7 +421,7 @@ export function HomeView({
             initial={prefersReduced ? { opacity: 1 } : { y: 36, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             transition={{ duration: 0.72, ease: [0.16, 1, 0.3, 1] }}
-            className="font-display font-extrabold uppercase tracking-[-0.045em] leading-[0.84] text-[clamp(3.3rem,10.5vw,9.2rem)] text-white select-none"
+            className="font-display font-extrabold uppercase tracking-[-0.04em] leading-[0.88] text-[clamp(2.25rem,6.2vw,5.4rem)] text-white select-none"
           >
             {heroFirstWord}
           </motion.h1>
@@ -493,7 +493,7 @@ export function HomeView({
             initial={prefersReduced ? { opacity: 1 } : { y: 36, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             transition={{ delay: 0.1, duration: 0.72, ease: [0.16, 1, 0.3, 1] }}
-            className="font-display font-extrabold uppercase tracking-[-0.045em] leading-[0.84] text-[clamp(3.3rem,10.5vw,9.2rem)] text-white lg:text-right select-none"
+            className="font-display font-extrabold uppercase tracking-[-0.04em] leading-[0.88] text-[clamp(2.25rem,6.2vw,5.4rem)] text-white lg:text-right select-none"
           >
             {heroSecondWord}
           </motion.p>
