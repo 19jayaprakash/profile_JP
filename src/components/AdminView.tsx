@@ -163,8 +163,48 @@ export function AdminView({
   };
 
   const showError = (err: unknown) => {
-    const msg = err instanceof Error ? err.message : 'Operation failed.';
-    setStatusBanner({ type: 'err', text: msg });
+    if (err instanceof Error) {
+      const raw = err.message;
+      try {
+        const parsed = JSON.parse(raw) as {
+          error?: unknown;
+          errorCode?: unknown;
+          operationType?: unknown;
+          path?: unknown;
+        };
+        if (parsed && typeof parsed === 'object' && typeof parsed.error === 'string') {
+          const codePart = typeof parsed.errorCode === 'string' && parsed.errorCode ? `[${parsed.errorCode}] ` : '';
+          const opPart =
+            typeof parsed.operationType === 'string' && typeof parsed.path === 'string'
+              ? ` (${parsed.operationType} · ${parsed.path})`
+              : '';
+          setStatusBanner({
+            type: 'err',
+            text: `${codePart}${parsed.error}${opPart}\n${raw}`,
+          });
+          return;
+        }
+      } catch {
+        // Non-JSON error message; display verbatim below
+      }
+      const codePrefix =
+        'code' in err && typeof (err as { code?: unknown }).code === 'string'
+          ? `[${(err as { code: string }).code}] `
+          : '';
+      setStatusBanner({ type: 'err', text: `${codePrefix}${raw}` });
+      return;
+    }
+
+    if (typeof err === 'string' && err.trim()) {
+      setStatusBanner({ type: 'err', text: err });
+      return;
+    }
+
+    try {
+      setStatusBanner({ type: 'err', text: JSON.stringify(err) || String(err) });
+    } catch {
+      setStatusBanner({ type: 'err', text: String(err) });
+    }
   };
 
   const mapAuthError = (err: unknown): string => {
@@ -649,7 +689,7 @@ export function AdminView({
             className={`rounded-xl border px-4 py-3 text-xs font-mono break-words ${
               statusBanner.type === 'ok'
                 ? 'uppercase tracking-wider border-neutral-900/20 dark:border-white/20 bg-neutral-100 dark:bg-zinc-900 text-neutral-950 dark:text-neutral-100'
-                : 'border-rose-300 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-200'
+                : 'whitespace-pre-wrap border-rose-300 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-200'
             }`}
           >
             {statusBanner.text}
@@ -733,6 +773,7 @@ export function AdminView({
                 onSubmit={async (e) => {
                   e.preventDefault();
                   setBusy(true);
+                  setStatusBanner(null);
                   try {
                     await saveProject(editingProject, isNewProject);
                     await onRefreshData();
@@ -1042,6 +1083,7 @@ export function AdminView({
                 onSubmit={async (e) => {
                   e.preventDefault();
                   setBusy(true);
+                  setStatusBanner(null);
                   try {
                     await saveExperience(editingExp, isNewExp);
                     await onRefreshData();
@@ -1265,6 +1307,7 @@ export function AdminView({
                 onSubmit={async (e) => {
                   e.preventDefault();
                   setBusy(true);
+                  setStatusBanner(null);
                   try {
                     await saveBlogPost(editingPost, isNewPost);
                     await onRefreshData();
@@ -1481,6 +1524,7 @@ export function AdminView({
             onSubmit={async (e) => {
               e.preventDefault();
               setBusy(true);
+              setStatusBanner(null);
               try {
                 await saveProfile(profileDraft);
                 await onRefreshData();
@@ -1691,6 +1735,7 @@ export function AdminView({
             onSubmit={async (e) => {
               e.preventDefault();
               setBusy(true);
+              setStatusBanner(null);
               try {
                 await saveProfile(profileDraft);
                 await onRefreshData();
@@ -2061,10 +2106,14 @@ export function AdminView({
                       <button
                         type="button"
                         onClick={async () => {
-                          await updateContactMessageStatus(msg.id, 'replied', msg.emailNotified);
-                          setMessages((prev) =>
-                            prev.map((m) => (m.id === msg.id ? { ...m, status: 'replied' } : m))
-                          );
+                          try {
+                            await updateContactMessageStatus(msg.id, 'replied', msg.emailNotified);
+                            setMessages((prev) =>
+                              prev.map((m) => (m.id === msg.id ? { ...m, status: 'replied' } : m))
+                            );
+                          } catch (err) {
+                            showError(err);
+                          }
                         }}
                         className={outlineBtnClass}
                       >
@@ -2074,10 +2123,14 @@ export function AdminView({
                       <button
                         type="button"
                         onClick={async () => {
-                          await updateContactMessageStatus(msg.id, 'archived', msg.emailNotified);
-                          setMessages((prev) =>
-                            prev.map((m) => (m.id === msg.id ? { ...m, status: 'archived' } : m))
-                          );
+                          try {
+                            await updateContactMessageStatus(msg.id, 'archived', msg.emailNotified);
+                            setMessages((prev) =>
+                              prev.map((m) => (m.id === msg.id ? { ...m, status: 'archived' } : m))
+                            );
+                          } catch (err) {
+                            showError(err);
+                          }
                         }}
                         className={outlineBtnClass}
                       >
@@ -2087,8 +2140,12 @@ export function AdminView({
                       <button
                         type="button"
                         onClick={async () => {
-                          await deleteContactMessage(msg.id);
-                          setMessages((prev) => prev.filter((m) => m.id !== msg.id));
+                          try {
+                            await deleteContactMessage(msg.id);
+                            setMessages((prev) => prev.filter((m) => m.id !== msg.id));
+                          } catch (err) {
+                            showError(err);
+                          }
                         }}
                         className={`${dangerBtnClass} sm:ml-auto`}
                       >

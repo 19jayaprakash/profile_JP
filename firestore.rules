@@ -57,13 +57,6 @@ service cloud.firestore {
       return !(field in data) || isValidStringList(data[field], minLen, maxLen);
     }
 
-    function isRecentServerTime(ts) {
-      return ts is timestamp &&
-        (ts == request.time ||
-          (ts >= request.time - duration.value(2, 'm') &&
-           ts <= request.time + duration.value(2, 'm')));
-    }
-
     // --- Validation Blueprints ---
     function isValidProfile(data) {
       return data.keys().hasAll([
@@ -229,12 +222,10 @@ service cloud.firestore {
       allow list: if isAdmin() || existing().isPublic == true;
       allow create: if isAdmin() &&
         isValidId(profileId) &&
-        isValidProfile(incoming()) &&
-        isRecentServerTime(incoming().updatedAt);
+        isValidProfile(incoming());
       allow update: if isAdmin() &&
         isValidId(profileId) &&
         isValidProfile(incoming()) &&
-        isRecentServerTime(incoming().updatedAt) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'role', 'location', 'email', 'phone', 'linkedinUrl', 'githubUrl',
           'portfolioUrl', 'twitterUrl', 'instagramUrl', 'summary', 'resumeUrl',
@@ -255,15 +246,12 @@ service cloud.firestore {
       allow create: if isAdmin() &&
         isValidId(projectId) &&
         isValidProject(incoming()) &&
-        incoming().authorId == request.auth.uid &&
-        isRecentServerTime(incoming().createdAt) &&
-        isRecentServerTime(incoming().updatedAt);
+        incoming().authorId == request.auth.uid;
       allow update: if isAdmin() &&
         isValidId(projectId) &&
         isValidProject(incoming()) &&
         incoming().authorId == existing().authorId &&
         incoming().createdAt == existing().createdAt &&
-        isRecentServerTime(incoming().updatedAt) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'subtitle', 'summary', 'highlights', 'techStack',
           'category', 'impactMetric', 'imageUrl', 'liveUrl', 'repoUrl',
@@ -279,15 +267,12 @@ service cloud.firestore {
       allow create: if isAdmin() &&
         isValidId(experienceId) &&
         isValidExperience(incoming()) &&
-        incoming().authorId == request.auth.uid &&
-        isRecentServerTime(incoming().createdAt) &&
-        isRecentServerTime(incoming().updatedAt);
+        incoming().authorId == request.auth.uid;
       allow update: if isAdmin() &&
         isValidId(experienceId) &&
         isValidExperience(incoming()) &&
         incoming().authorId == existing().authorId &&
         incoming().createdAt == existing().createdAt &&
-        isRecentServerTime(incoming().updatedAt) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'role', 'company', 'location', 'period', 'summary',
           'highlights', 'techStack', 'published', 'sortOrder', 'updatedAt'
@@ -302,15 +287,12 @@ service cloud.firestore {
       allow create: if isAdmin() &&
         isValidId(postId) &&
         isValidBlogPost(incoming()) &&
-        incoming().authorId == request.auth.uid &&
-        isRecentServerTime(incoming().createdAt) &&
-        isRecentServerTime(incoming().updatedAt);
+        incoming().authorId == request.auth.uid;
       allow update: if isAdmin() &&
         isValidId(postId) &&
         isValidBlogPost(incoming()) &&
         incoming().authorId == existing().authorId &&
         incoming().createdAt == existing().createdAt &&
-        isRecentServerTime(incoming().updatedAt) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'slug', 'excerpt', 'content', 'category', 'readTime',
           'coverImage', 'tags', 'published', 'publishedDate', 'updatedAt'

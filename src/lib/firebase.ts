@@ -29,6 +29,7 @@ export interface FirestoreTokenDiagnostics {
 
 export interface FirestoreErrorInfo {
   error: string;
+  errorCode?: string | null;
   operationType: OperationType;
   path: string | null;
   authInfo: {
@@ -52,8 +53,14 @@ export function handleFirestoreError(
   path: string | null,
   extra?: { tokenDiagnostics?: FirestoreTokenDiagnostics; diagnosticNote?: string }
 ): never {
+  const errorCode =
+    error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+      ? (error as { code: string }).code
+      : null;
+
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
+    ...(errorCode ? { errorCode } : {}),
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
