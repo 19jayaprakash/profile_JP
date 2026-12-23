@@ -3,14 +3,13 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { dispatchContactNotification, validateContactPayload } from './server/contactMailer.ts';
 import {
   getUploadsDir,
   handleAdminUpload,
   handleListAdminUploads,
 } from './server/mediaUpload.ts';
-import { saveContactInquiry } from './server/portfolioStore.ts';
 import { handlePortfolioRequest } from './api/portfolio.ts';
+import { handleContactRequest } from './api/contact.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -82,47 +81,7 @@ async function startServer() {
       return;
     }
 
-    const validation = validateContactPayload(req.body);
-    if (!validation.valid) {
-      res.status(400).json({ ok: false, error: validation.error });
-      return;
-    }
-
-    let emailed = false;
-    let deliveryMode: 'smtp' | 'resend' | 'stored_only' = 'stored_only';
-    let notificationError: string | undefined;
-
-    try {
-      const result = await dispatchContactNotification(validation.data);
-      emailed = Boolean(result.emailed);
-      deliveryMode = result.deliveryMode;
-      notificationError = result.error;
-    } catch (err) {
-      console.error('Contact notification dispatch failed:', err);
-      notificationError = 'Notification service unavailable; inquiry saved to Admin Inbox.';
-    }
-
-    let storedInServerDb = false;
-    let id: string | undefined;
-    try {
-      const saved = await saveContactInquiry({
-        ...validation.data,
-        emailNotified: emailed,
-      });
-      storedInServerDb = saved.storedInServerDb;
-      id = saved.id;
-    } catch (err) {
-      console.error('Contact DB save failed:', err);
-    }
-
-    res.status(200).json({
-      ok: true,
-      emailed,
-      deliveryMode,
-      storedInServerDb,
-      ...(id ? { id } : {}),
-      ...(notificationError ? { error: notificationError } : {}),
-    });
+    await handleContactRequest(req, res);
   });
 
   if (!isProduction) {
